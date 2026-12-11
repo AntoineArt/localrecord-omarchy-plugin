@@ -147,12 +147,37 @@ Panel {
     }
   }
 
-  TextMetrics {
+  // The timer's slot is sized for its widest possible text, not the text it
+  // shows: "0:07" and "0:11" (or a proportional face's "1" and "8") must not
+  // move the neighbours every second. Under an hour the slot already holds
+  // "00:00", so the 10-minute mark does not shift anything either.
+  FontMetrics {
     id: timerMetrics
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
-    text: root.elapsedText
+    font.family: button.fontFamily
+    font.pixelSize: button.fontSize
   }
+
+  readonly property real widestDigit: {
+    var widest = 0
+    for (var d = 0; d < 10; d++) widest = Math.max(widest, timerMetrics.advanceWidth(String(d)))
+    return widest
+  }
+
+  readonly property string timerTemplate: service.elapsed < 3600 ? "00:00" : root.elapsedText.replace(/[0-9]/g, "0")
+
+  readonly property real timerReservedWidth: {
+    var width = 0
+    for (var i = 0; i < timerTemplate.length; i++) {
+      var ch = timerTemplate.charAt(i)
+      width += ch === "0" ? root.widestDigit : timerMetrics.advanceWidth(ch)
+    }
+    return width
+  }
+
+  // The same arithmetic as BarIconButton.labelExtent, for the reserved text.
+  readonly property real timerReservedExtent: root.timerVisible
+    ? Math.ceil(timerReservedWidth + Style.space(6) + button.labelInset - button.iconInset) + 1
+    : 0
 
   IpcHandler {
     target: root.ipcTarget
@@ -171,35 +196,18 @@ Panel {
     active: service.isRecording
     dimmed: !service.running
     tooltipText: root.tooltip
-    slotSize: Style.bar.statusSlot + (root.timerVisible ? timerMetrics.width + Style.space(5) : 0)
+    // The shell's family can be a proportional face; the timer takes the
+    // monospace alias, Omarchy's own default, so its digits keep one width.
+    fontFamily: "monospace"
+    // labelExtent follows the text actually drawn; the slack up to the
+    // reserved width keeps the button's total width constant while recording.
+    slotSize: Style.bar.statusSlot + Math.max(0, root.timerReservedExtent - labelExtent)
 
-    // A Row rather than the plain glyph, so the timer rides along inside the
-    // one click target instead of becoming a second, unclickable item.
-    iconComponent: Component {
-      Item {
-        Row {
-          anchors.centerIn: parent
-          spacing: Style.space(5)
-
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.glyph
-            color: service.isRecording ? root.urgent : (root.bar ? root.bar.barForeground : root.foreground)
-            font.family: root.fontFamily
-            font.pixelSize: Style.bar.iconFont
-          }
-
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.timerVisible
-            text: root.elapsedText
-            color: root.bar ? root.bar.barForeground : root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-        }
-      }
-    }
+    // The glyph goes through `text`, never an `iconComponent`: a component is
+    // fitted into the icon square, so a glyph + timer row was shrunk to a dot.
+    // The timer is the button's own label, inside the same click target.
+    text: root.glyph
+    labelText: root.timerVisible ? root.elapsedText : ""
 
     // Left opens the panel, which is where everything lives. Middle is the
     // one shortcut kept for muscle memory; right is deliberately unbound.
@@ -247,7 +255,7 @@ Panel {
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         interactive: contentHeight > height
-        ScrollBar.vertical: ShellScrollBar {
+        ScrollBar.vertical: ScrollBar {
           policy: ScrollBar.AsNeeded
         }
 
